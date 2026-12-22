@@ -4,21 +4,21 @@
  * By yo-less / https://github.com/yo-less
  * MIT Licensed.
  * 
- * v1.0.3
+ * v1.1.0
  */
 
 Module.register("MMM-KVV", {
 
     defaults: {
-		apiBase: 'https://live.kvv.de/webapp/departures/bystop/',
-		apiKey: '377d840e54b59adbe53608ba1aad70e8',
-		stopID: 'de:8212:89',
+		apiBase: 'https://projekte.kvv-efa.de/sl3-alone/XSLT_DM_REQUEST',
+		stopID: 'de:08212:89',
 		maxConn: '8',
 		lines: '',
 		direction: '',
 		labelRow: true,
 		stopName: 'KVV',
-        reload: 1 * 60 * 1000       // every minute
+        reload: 0,                  // ms between requests; 0 = every minute with presence detection, else every 5 minutes
+		presenceTimeout: 0          // no requests this long (ms) after the last USER_PRESENCE; 0 = always request
     },
 
     getTranslations: function () {
@@ -33,195 +33,107 @@ Module.register("MMM-KVV", {
     },
 
     start: function () {
-		var self = this;
         Log.info("Starting module: " + this.name);
-        this.sendSocketNotification("CONFIG", this.config);
-		setInterval(
-			function()
-			{self.sendSocketNotification("CONFIG", self.config);}
-			,this.config.reload);
+		this.config.id = this.identifier; // tells several instances apart
+		this.present = true;
+		this.presenceDetection = this.config.presenceTimeout > 0; // or as soon as a USER_PRESENCE arrives
+		this.lastPresence = Date.now();
+		this.request();
+		setInterval(() => this.tick(), 10 * 1000);
     },
 
-	
-    notificationReceived: function(notification, payload, sender) {
-       if( notification === 'USER_PRESENCE'){
-         this.sendSocketNotification( notification, payload);
-         if( payload){ //update now
-              this.sendSocketNotification("CONFIG", this.config);
-         }
-       }
+	reloadInterval: function () {
+		return Math.max(this.config.reload || (this.presenceDetection ? 1 : 5) * 60 * 1000, 30 * 1000);
+	},
+
+	request: function () {
+		this.lastRequest = Date.now();
+		this.sendSocketNotification("CONFIG", Object.assign({}, this.config, { reload: this.reloadInterval() }));
+	},
+
+	tick: function () {
+		// PIR modules usually only report presence, not absence, hence the timeout
+		if (this.config.presenceTimeout > 0 && Date.now() - this.lastPresence > this.config.presenceTimeout) {
+			this.setPresent(false);
+		}
+		if (!this.present) return;
+		if (Date.now() - this.lastRequest >= this.reloadInterval()) this.request();
+		if (this.kvv_data) this.updateDom(); // counts the minutes down between the requests
+	},
+
+	setPresent: function (present) {
+		if (present === this.present) return;
+		this.present = present;
+		if (present) {
+			this.request(); // update now
+		} else {
+			this.kvv_data = null; // would be outdated when somebody comes back
+			this.updateDom();
+		}
+	},
+
+    notificationReceived: function (notification, payload) {
+		if (notification === 'USER_PRESENCE') {
+			this.presenceDetection = true;
+			if (payload) this.lastPresence = Date.now();
+			this.setPresent(Boolean(payload));
+		}
     },
 
-		
     socketNotificationReceived: function (notification, payload) {
-		if (notification === "TRAMS" + this.config.stopID) {
-			this.kvv_data = payload;
-			this.config.stopName = payload.stopName;
-			this.updateDom();			
+		if (notification === "TRAMS" && payload.id === this.identifier && this.present) {
+			this.kvv_data = payload.data;
+			this.config.stopName = payload.data.stopName;
+			this.updateDom();
 	    }
 	},
 
+	minutesLeft: function (tram) {
+		return tram.minute - Math.floor(Date.now() / 60000);
+	},
+
     getDom: function () {
-					
+
 		// Auto-create MagicMirror header
 
 		var wrapper = document.createElement("div");
         var header = document.createElement("header");
-        header.innerHTML = this.config.stopName;
+        header.textContent = this.config.stopName;
         wrapper.appendChild(header);
-	
+
 		// Loading data notification
-		
+
 	    if (!this.kvv_data) {
             var text = document.createElement("div");
             text.innerHTML = this.translate("LOADING");
             text.className = "small dimmed";
             wrapper.appendChild(text);
-        
-		} else {
-			
-			// Start creating connections table
-			
-			var table = document.createElement("table");
-			table.classList.add("small", "table");
-			table.border='0';
-				
-							
-			// Check if there are any connections before adding a label row
-				
-				var counter = 0;
-				
-				for (var f in this.kvv_data.departures){
-					
-					var tram = this.kvv_data.departures[f];
-					
-					if(this.config.lines !== '' ) {
-					
-						if(this.kvv_lines(tram.route, this.config.lines)) {
-																		
-									if (this.config.direction === '1') {
-										if (tram.direction === '1') {
-											counter = counter + 1;
-										}
-									} else if (this.config.direction === '2') {
-										if (tram.direction === '2') {
-											counter = counter + 1;
-										}
-									} else {
-										counter = counter + 1;
-									}
-						} 
-					
-					} else {
-						
-						if (this.config.direction === '1') {
-								if (tram.direction === '1') {
-										counter = counter + 1;
-								}
-							} else if (this.config.direction === '2') {
-								if (tram.direction === '2') {
-										counter = counter + 1;
-								}
-							} else {
-								counter = counter + 1;
-							}
-					}
-					
-					}
-									
-				if (counter > 0 && this.config.labelRow) {
-					table.appendChild(this.createLabelRow());
-				}
-				
-				table.appendChild(this.createSpacerRow());
-					
-			// Listing selected connections
-				var counter = 0;
-				
-				for (var f in this.kvv_data.departures){
-					
-					var tram = this.kvv_data.departures[f];
-					
-					if(this.config.lines !== '' ) {
-					
-						if(this.kvv_lines(tram.route, this.config.lines)) {
-																		
-									if (this.config.direction === '1') {
-										if (tram.direction === '1') {
-												table.appendChild(this.createDataRow(tram));
-												counter = counter + 1;
-										}
-									} else if (this.config.direction === '2') {
-										if (tram.direction === '2') {
-												table.appendChild(this.createDataRow(tram));
-												counter = counter + 1;
-										}
-									} else {
-										table.appendChild(this.createDataRow(tram));
-										counter = counter + 1;
-									}
-						} 
-					
-					} else {
-						
-						if (this.config.direction === '1') {
-								if (tram.direction === '1') {
-										table.appendChild(this.createDataRow(tram));
-										counter = counter + 1;
-								}
-							} else if (this.config.direction === '2') {
-								if (tram.direction === '2') {
-										table.appendChild(this.createDataRow(tram));
-										counter = counter + 1;
-								}
-							} else {
-								table.appendChild(this.createDataRow(tram));
-								counter = counter + 1;
-							}
-					}
-					
-					}
-									
-				if (counter == 0) {
-									
-					if (!this.hidden) {
-						table.appendChild(this.createNoTramRow());
-						wrapper.appendChild(table);
-						this.hide(10000);
-										}
-					
-				} else {
-
-					if (this.hidden) {
-						this.show(5000);
-					} 
-				
-					wrapper.appendChild(table);
-				}
-					
-			}
-					
-		return wrapper; 
-		
-	},
-	
-	// Function checking whether a line is wanted by the user
-	
-	kvv_lines: function(queried_line, lines_config) {
-	
-		//Remove spaces in the config parameter (if any)
-		var lines_clean = lines_config.replace(/\s+/g,'');
-		
-		//Create a line array from the config parameter
-		var lines_array = lines_clean.split(",");
-		
-		//Check if the line in question is in the config
-		
-		for (var i=0;i<lines_array.length;i++) {
-			if(lines_array[i] == queried_line)
-			{return true;}
+			return wrapper;
 		}
-	return false;
+
+		// Connections table (lines and direction are already filtered by the node helper)
+
+		var table = document.createElement("table");
+		table.classList.add("small", "table");
+		var trams = this.kvv_data.departures
+			.filter((tram) => this.minutesLeft(tram) >= 0)
+			.slice(0, Number(this.config.maxConn) || undefined);
+
+		if (trams.length > 0 && this.config.labelRow) {
+			table.appendChild(this.createLabelRow());
+		}
+		table.appendChild(this.createSpacerRow());
+
+		if (trams.length > 0) {
+			trams.forEach((tram) => table.appendChild(this.createDataRow(tram)));
+			if (this.hidden) this.show(5000, () => {}, { lockString: this.identifier });
+		} else {
+			table.appendChild(this.createNoTramRow());
+			if (!this.hidden) this.hide(10000, () => {}, { lockString: this.identifier });
+		}
+		wrapper.appendChild(table);
+
+		return wrapper;
 	},
 
     createLabelRow: function () {
@@ -275,25 +187,24 @@ Module.register("MMM-KVV", {
 
         var line = document.createElement("td");
 		line.className = "line";
-        line.innerHTML = data.route;
+        line.textContent = data.route;
         row.appendChild(line);
 
         var destination = document.createElement("td");
-        destination.innerHTML = data.destination;
+        destination.textContent = data.destination;
         row.appendChild(destination);
 
         var departure = document.createElement("td");
 		departure.className = "departure";
-        if (data.time == "0"){
-		departure.innerHTML = this.translate("NOW");
-		} else if (data.time.charAt(2)==":"){	// Append "Uhr" to data given in "hh:mm" format if config language is German
-		departure.innerHTML = data.time + this.translate("TIME");
-		} else if (data.time.substr(data.time.length - 5) == "1 min") {
-		departure.innerHTML = 'In ' + data.time.slice(0, -4) + ' ' + this.translate("MINUTE"); // Give remaining time as 'In 1 minute' rather than as '1 min'
-		} else if (data.time.substr(data.time.length - 3) == "min") {
-		departure.innerHTML = 'In ' + data.time.slice(0, -4) + ' ' + this.translate("MINUTES"); // Give remaining time as 'in d minutes' rather than as '\d min'
+		var minutes = this.minutesLeft(data);
+        if (minutes === 0) {
+			departure.innerHTML = this.translate("NOW");
+		} else if (minutes === 1) {
+			departure.innerHTML = 'In 1 ' + this.translate("MINUTE");
+		} else if (minutes < 10) {
+			departure.innerHTML = 'In ' + minutes + ' ' + this.translate("MINUTES");
 		} else {
-		departure.innerHTML = data.time;
+			departure.innerHTML = data.clock + this.translate("TIME");
 		}
         row.appendChild(departure);
 

@@ -14,7 +14,7 @@ Lastly, why not join in on our discussions at the official [MagicMirror<sup>2</s
 
 ## Current version
 
-v1.0.3
+v1.1.0
 
 ## Languages
 As of version 1.0.0, MMM-KVV features language support for `German (de)` and `English (en)` mirrors.
@@ -22,15 +22,11 @@ As of version 1.0.0, MMM-KVV features language support for `German (de)` and `En
 ## Prerequisite
 A working installation of [MagicMirror<sup>2</sup>](https://github.com/MichMich/MagicMirror)
  
-## Dependencies
-  * npm
-  * [request](https://www.npmjs.com/package/request)
+No npm packages are needed. The data comes from the KVV journey planner (`projekte.kvv-efa.de`), an unofficial interface which may change without notice.
 
 ## Installation
 1. Navigate into your MagicMirror's `modules` folder.
 2. Execute `git clone https://github.com/LordBritish12/MMM-KVV.git`.
-3. Execute `cd MMM-KVV`.
-3. Execute `npm install`.
 
 ## Module behavior
 Please note that this module auto-creates a module header which displays the name of the chosen Karlsruhe local transport stop. It is therefore recommended not to add a 'header' entry to your config.js for this module.<P>
@@ -61,30 +57,33 @@ Sample configuration entry for your `~/MagicMirror/config/config.js` with option
         position: 'top_left',
         config: {
 			stopID: '',		// Which stop would you like to have displayed?
-			maxConn: 6,		// How many connections would you like to see? (Maximum: 10)
+			maxConn: 6,		// How many connections would you like to see?
 			lines: '',		// What lines are you interested in?
 			direction: '',	// If you want to, you can limit the information to one of two directions
 			labelRow: true, // Show or hide column headers
-		    reload: 60000 	// How often should the information be updated? (In milliseconds)
+			presenceTimeout: 0	// Only with a PIR module: stop updating this long after the last motion (In milliseconds)
         }
     } 						// If this isn't your last module, add a comma after the bracket
     
     ...
 
 ## Figuring out the correct stopID
-1. Open your web browser and navigate to the [KVV Live Web Page](http://live.kvv.de).
-2. Use the search field to find the stop you are interested in.
-3. Once you can see the list of connections for your stop in your browser, note the information after "stopId=",<BR> this is the `StopID` you are looking for.
+Open this address in your browser, with your stop instead of `Heidehof`:
+
+    https://projekte.kvv-efa.de/sl3-alone/XSLT_STOPFINDER_REQUEST?outputFormat=JSON&locationServerActive=1&type_sf=any&anyObjFilter_sf=2&name_sf=Karlsruhe%20Heidehof
+
+The `gid` in the answer (e.g. `de:08212:7009`) is the `stopID`. IDs of the old API (`de:8212:89`) still work.
 
 ## Config Options
 | **Option** | **Default** | **Description** |
 | :---: | :---: | --- |
-| stopID | de:8212:89 | <BR>Which stop would you like to have displayed? <BR><EM> Default: Karlsruhe central station (tram stop)</EM><P> |
-| maxConn<BR>`optional` | 8 | <BR> How many connections would you like to see? <BR><EM><B>Note</B>: The KVV API limits the maximum number of connections to 10.</EM><P> |
+| stopID | de:08212:89 | <BR>Which stop would you like to have displayed? <BR><EM> Default: Karlsruhe central station (tram stop)</EM><P> |
+| maxConn<BR>`optional` | 8 | <BR> How many connections would you like to see? |
 | lines<BR>`optional` |  | <BR> Only show connections for specific lines - use commas to choose multiple lines.<BR><EM> Example values: 'S1, 3'<BR><B>Note</B>: You <B>can</B> use spaces when setting this parameter in order to enhance legibility.</EM><P> |
-| direction<BR>`optional` |  | <BR> There are really "two" stops to every stop, depending on what side of the street you're standing on. You can limit the presented information to one of those "two" stops.<BR> <EM>Possible values: 1, 2</EM><P> |
+| direction<BR>`optional` |  | <BR> There are really "two" stops to every stop, depending on what side of the street you're standing on. You can limit the presented information to one of those "two" stops.<BR> <EM>Possible values: 1 (outbound), 2 (return) - try which one is yours</EM><P> |
 | labelRow<BR>`optional` | true | <BR> Show or hide column headers<BR> <EM>Possible values: true, false</EM><P> |
-| reload<BR>`optional`  | 60000 | <BR> How often should the information be updated? (In milliseconds) <BR><EM> Default: Every minute </EM><P> |
+| reload<BR>`optional`  | 0 | <BR> How often should the KVV server be asked? (In milliseconds, at least 30000) In between the minutes are counted down locally.<BR><EM> Default: 0 = every 5 minutes, or every minute if there is presence detection (`presenceTimeout` is set or a PIR module sends `USER_PRESENCE`)</EM><P> |
+| presenceTimeout<BR>`optional` | 0 | <BR> Stop asking the KVV server this long after the last `USER_PRESENCE` notification of a PIR module, e.g. MMM-Universal-Pir (in milliseconds). Use the time after which your display turns off. Data is loaded again as soon as somebody is back.<BR> <EM>Default: 0 = always update; `USER_PRESENCE: false` from a PIR module pauses the updates in any case</EM><P> |
 
 ## Licence
 MIT License
